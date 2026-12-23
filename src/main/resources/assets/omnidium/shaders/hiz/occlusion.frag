@@ -4,14 +4,11 @@ uniform sampler2D uHiZ0;
 uniform sampler2D uHiZ1;
 uniform sampler2D uHiZ2;
 
-uniform sampler2D uSections;
+uniform sampler2D uRegions;
 
 uniform mat4 uViewProjection;
 
 uniform ivec2 uScreenSize;
-
-uniform int uSectionCount;
-uniform int uResultWidth;
 
 layout(location = 0) out vec4 fragColor;
 
@@ -207,19 +204,11 @@ bool isOccluded(vec3 sectionOrigin) {
 void main() {
     ivec2 position = ivec2(gl_FragCoord.xy);
 
-    int index = position.y * uResultWidth
-        + position.x;
-
-    if (index >= uSectionCount) {
-        fragColor = vec4(0.0);
-        return;
-    }
-
-    vec3 sectionOrigin = texelFetch(
-        uSections,
-        position,
-        0
-    ).xyz;
+    // LocalSectionIndex uses XXXZZZYY, matching Sodium's _draw_id.
+    int id = position.x;
+    ivec3 localSection = ivec3(id >> 5, id & 3, (id >> 2) & 7);
+    vec3 origin = texelFetch(uRegions, ivec2(0, position.y), 0).xyz;
+    vec3 sectionOrigin = origin + vec3(localSection) * 16.0;
 
     bool hidden = isOccluded(sectionOrigin);
 
