@@ -16,11 +16,25 @@ final class DepthPyramid {
     private static final float DEPTH_BIAS = 0.000002f;
     private static final float SECTION_PADDING = 2.0f;
 
+    private static final float SECTION_SIZE =
+            16.0f + SECTION_PADDING * 2.0f;
+
+    private static final float HALF_SIZE =
+            SECTION_SIZE * 0.5f;
+
+    private static final int KEEP = 0;
+    private static final int OCCLUDED = 1;
+    private static final int OUTSIDE = 2;
+    private static final int INCONCLUSIVE = 3;
+
     private final float[][] levels;
     private final int[] widths;
 
     private final int width;
     private final int height;
+
+    private final float halfWidth;
+    private final float halfHeight;
 
     private final Vector4f point = new Vector4f();
 
@@ -28,10 +42,11 @@ final class DepthPyramid {
 
     private int tested;
     private int rejected;
-    private int clipped;
-    private int nearPlane;
-    private int depthVisible;
+    private int earlyVisible;
+    private int subdivisions;
+    private int extraRejected;
     private int refinements;
+    private int nearPlane;
 
     DepthPyramid(
             int width,
@@ -40,6 +55,9 @@ final class DepthPyramid {
 
         this.width = width;
         this.height = height;
+
+        this.halfWidth = width * 0.5f;
+        this.halfHeight = height * 0.5f;
 
         this.debug = OmnidiumConfig.HIZ_DEBUG.get();
 
@@ -63,7 +81,7 @@ final class DepthPyramid {
         int backgroundSamples = 0;
 
         for (int i = 0; i < w * h; i++) {
-            int offset = i * 4;
+            int offset = i << 2;
 
             if ((data.get(offset + 3) & 255) != 173) {
                 throw new IllegalStateException(
@@ -95,6 +113,8 @@ final class DepthPyramid {
             maxDepth = Math.max(maxDepth, depth);
         }
 
+        buildPyramid(w, h);
+
         if (debug) {
             LOGGER.info(
                     "[Omnidium] Hi-Z depth {}x{}, levels={}, min={}, max={}, zero={}, background={}, total={}",
@@ -108,8 +128,6 @@ final class DepthPyramid {
                     w * h
             );
         }
-
-        buildPyramid(w, h);
     }
 
     private void buildPyramid(int w, int h) {
@@ -122,7 +140,8 @@ final class DepthPyramid {
 
             float[] previous = levels[level - 1];
 
-            float[] next = new float[nextWidth * nextHeight];
+            float[] next =
+                    new float[nextWidth * nextHeight];
 
             levels[level] = next;
 
@@ -137,7 +156,11 @@ final class DepthPyramid {
 
                 for (int x = 0; x < nextWidth; x++) {
                     int sourceX = x << 1;
-                    int sourceX1 = Math.min(sourceX + 1, w - 1);
+
+                    int sourceX1 = Math.min(
+                            sourceX + 1,
+                            w - 1
+                    );
 
                     float a = previous[row0 + sourceX];
                     float b = previous[row0 + sourceX1];
@@ -162,6 +185,76 @@ final class DepthPyramid {
             float y,
             float z) {
 
+        float minX = x - SECTION_PADDING;
+        float minY = y - SECTION_PADDING;
+        float minZ = z - SECTION_PADDING;
+
+        int result = testBox(
+                matrix,
+                minX,
+                minY,
+                minZ,
+                SECTION_SIZE
+        );
+
+        if (result == OCCLUDED) {
+            return record(true);
+        }
+
+        if (result != INCONCLUSIVE) {
+            return record(false);
+        }
+
+        if (debug) {
+            subdivisions++;
+        }
+
+        boolean hasProjectedVolume = false;
+
+        for (int i = 0; i < 8; i++) {
+
+            float childX = minX
+                    + ((i & 1) != 0 ? HALF_SIZE : 0.0f);
+
+            float childY = minY
+                    + ((i & 2) != 0 ? HALF_SIZE : 0.0f);
+
+            float childZ = minZ
+                    + ((i & 4) != 0 ? HALF_SIZE : 0.0f);
+
+            int childResult = testBox(
+                    matrix,
+                    childX,
+                    childY,
+                    childZ,
+                    HALF_SIZE
+            );
+
+            if (childResult == OUTSIDE) {
+                continue;
+            }
+
+            if (childResult != OCCLUDED) {
+                return record(false);
+            }
+
+            hasProjectedVolume = true;
+        }
+
+        if (hasProjectedVolume && debug) {
+            extraRejected++;
+        }
+
+        return record(hasProjectedVolume);
+    }
+
+    private int testBox(
+            Matrix4fc matrix,
+            float x,
+            float y,
+            float z,
+            float size) {
+
         float left = Float.POSITIVE_INFINITY;
         float right = Float.NEGATIVE_INFINITY;
 
@@ -170,19 +263,19 @@ final class DepthPyramid {
 
         float nearestDepth = 1.0f;
 
-        float minX = x - SECTION_PADDING;
-        float minY = y - SECTION_PADDING;
-        float minZ = z - SECTION_PADDING;
+        float maxX = x + size;
+        float maxY = y + size;
+        float maxZ = z + size;
 
-        float maxX = x + 16.0f + SECTION_PADDING;
-        float maxY = y + 16.0f + SECTION_PADDING;
-        float maxZ = z + 16.0f + SECTION_PADDING;
+        float[] baseLevel = levels[0];
+        int baseWidth = widths[0];
 
         for (int i = 0; i < 8; i++) {
+
             point.set(
-                    (i & 1) == 0 ? minX : maxX,
-                    (i & 2) == 0 ? minY : maxY,
-                    (i & 4) == 0 ? minZ : maxZ,
+                    (i & 1) == 0 ? x : maxX,
+                    (i & 2) == 0 ? y : maxY,
+                    (i & 4) == 0 ? z : maxZ,
                     1.0f
             );
 
@@ -195,66 +288,96 @@ final class DepthPyramid {
                     || point.w <= 0.0001f
                     || point.z <= -point.w) {
 
-                nearPlane++;
-                return record(false);
+                if (debug) {
+                    nearPlane++;
+                }
+
+                return KEEP;
             }
 
             float inverseW = 1.0f / point.w;
 
-            float ndcX = point.x * inverseW;
-            float ndcY = point.y * inverseW;
-            float ndcZ = point.z * inverseW;
+            float screenX =
+                    (point.x * inverseW + 1.0f) * halfWidth;
 
-            left = Math.min(left, ndcX);
-            right = Math.max(right, ndcX);
+            float screenY =
+                    (point.y * inverseW + 1.0f) * halfHeight;
 
-            bottom = Math.min(bottom, ndcY);
-            top = Math.max(top, ndcY);
+            float depth =
+                    point.z * inverseW * 0.5f + 0.5f;
 
-            nearestDepth = Math.min(
-                    nearestDepth,
-                    ndcZ * 0.5f + 0.5f
-            );
+            if (!Float.isFinite(screenX)
+                    || !Float.isFinite(screenY)
+                    || !Float.isFinite(depth)) {
+                return KEEP;
+            }
+
+            if (screenX >= 0.0f
+                    && screenX < width
+                    && screenY >= 0.0f
+                    && screenY < height) {
+
+                int sampleX = (int) screenX / TILE_SIZE;
+                int sampleY = (int) screenY / TILE_SIZE;
+
+                float sampledDepth = baseLevel[
+                        sampleY * baseWidth + sampleX
+                ];
+
+                if (depth <= sampledDepth + DEPTH_BIAS) {
+
+                    if (debug) {
+                        earlyVisible++;
+                    }
+
+                    return KEEP;
+                }
+            }
+
+            left = Math.min(left, screenX);
+            right = Math.max(right, screenX);
+
+            bottom = Math.min(bottom, screenY);
+            top = Math.max(top, screenY);
+
+            nearestDepth = Math.min(nearestDepth, depth);
         }
 
-        if (right < -1.0f
-                || left > 1.0f
-                || top < -1.0f
-                || bottom > 1.0f) {
-
-            clipped++;
-            return record(false);
+        if (right < 0.0f
+                || left > width
+                || top < 0.0f
+                || bottom > height) {
+            return OUTSIDE;
         }
 
-        left = Math.max(-1.0f, left);
-        right = Math.min(1.0f, right);
+        left = Math.max(0.0f, left);
+        right = Math.min(width, right);
 
-        bottom = Math.max(-1.0f, bottom);
-        top = Math.min(1.0f, top);
+        bottom = Math.max(0.0f, bottom);
+        top = Math.min(height, top);
 
         int x0 = Math.max(
                 0,
-                (int) ((left + 1.0f) * width * 0.5f) - 1
+                (int) left - 1
         ) / TILE_SIZE;
 
         int y0 = Math.max(
                 0,
-                (int) ((bottom + 1.0f) * height * 0.5f) - 1
+                (int) bottom - 1
         ) / TILE_SIZE;
 
         int x1 = Math.min(
                 width - 1,
-                (int) ((right + 1.0f) * width * 0.5f) + 1
+                (int) right + 1
         ) / TILE_SIZE;
 
         int y1 = Math.min(
                 height - 1,
-                (int) ((top + 1.0f) * height * 0.5f) + 1
+                (int) top + 1
         ) / TILE_SIZE;
 
         if (x0 > x1 || y0 > y1) {
-            clipped++;
-            return record(false);
+            return KEEP;
         }
 
         int level = 0;
@@ -284,13 +407,12 @@ final class DepthPyramid {
                         y1,
                         nearestDepth)) {
 
-                    depthVisible++;
-                    return record(false);
+                    return INCONCLUSIVE;
                 }
             }
         }
 
-        return record(true);
+        return OCCLUDED;
     }
 
     private boolean testCell(
@@ -337,9 +459,12 @@ final class DepthPyramid {
             return false;
         }
 
-        refinements++;
+        if (debug) {
+            refinements++;
+        }
 
         int childLevel = level - 1;
+
         int childX = cellX << 1;
         int childY = cellY << 1;
 
@@ -371,21 +496,26 @@ final class DepthPyramid {
     }
 
     private boolean record(boolean hidden) {
+        if (!debug) {
+            return hidden;
+        }
+
         tested++;
 
         if (hidden) {
             rejected++;
         }
 
-        if (debug && (tested & 127) == 0) {
+        if ((tested & 127) == 0) {
             LOGGER.info(
-                    "[Omnidium] Hi-Z tested={}, rejected={}, nearPlane={}, clipped={}, depthVisible={}, refinements={}",
+                    "[Omnidium] Hi-Z tested={}, rejected={}, earlyVisible={}, subdivisions={}, extraRejected={}, refinements={}, nearPlane={}",
                     tested,
                     rejected,
-                    nearPlane,
-                    clipped,
-                    depthVisible,
-                    refinements
+                    earlyVisible,
+                    subdivisions,
+                    extraRejected,
+                    refinements,
+                    nearPlane
             );
         }
 
