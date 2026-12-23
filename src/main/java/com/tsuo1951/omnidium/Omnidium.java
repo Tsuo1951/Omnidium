@@ -1,6 +1,5 @@
 package com.tsuo1951.omnidium;
 
-import com.tsuo1951.omnidium.config.OmnidiumConfig;
 import net.minecraftforge.fml.ModLoadingContext;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.config.ModConfig;
