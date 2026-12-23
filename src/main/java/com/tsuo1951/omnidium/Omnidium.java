@@ -9,11 +9,4 @@ import net.minecraftforge.fml.config.ModConfig;
 public final class Omnidium {
 
     public static final String MOD_ID = "omnidium";
-
-    public Omnidium() {
-        ModLoadingContext.get().registerConfig(
-                ModConfig.Type.CLIENT,
-                OmnidiumConfig.SPEC
-        );
-    }
 }
