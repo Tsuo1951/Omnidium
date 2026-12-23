@@ -1,3 +1,15 @@
 {
-  
+  "required": false,
+  "minVersion": "0.8",
+  "package": "com.tsuo1951.omnidium.mixin",
+  "compatibilityLevel": "JAVA_17",
+  "refmap": "omnidium.refmap.json",
+  "client": [
+    "embeddium.TerrainMixin",
+    "embeddium.RegionMixin",
+    "embeddium.UploadMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
 }
