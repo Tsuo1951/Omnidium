@@ -7,7 +7,8 @@
   "client": [
     "embeddium.TerrainMixin",
     "embeddium.RegionMixin",
-    "embeddium.UploadMixin"
+    "embeddium.UploadMixin",
+    "embeddium.ShaderLoaderMixin"
   ],
   "injectors": {
     "defaultRequire": 1
