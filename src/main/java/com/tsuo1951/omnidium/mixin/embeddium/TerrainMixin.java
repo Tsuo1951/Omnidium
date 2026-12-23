@@ -6,6 +6,8 @@ import me.jellysquid.mods.sodium.client.render.chunk.*;
 import me.jellysquid.mods.sodium.client.render.chunk.lists.ChunkRenderListIterable;
 import me.jellysquid.mods.sodium.client.render.chunk.terrain.TerrainRenderPass;
 import me.jellysquid.mods.sodium.client.render.viewport.CameraTransform;
+import me.jellysquid.mods.sodium.client.render.chunk.region.RenderRegion;
+import me.jellysquid.mods.sodium.client.render.chunk.shader.ChunkShaderInterface;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.*;
 import org.spongepowered.asm.mixin.injection.callback.*;
@@ -24,14 +26,10 @@ abstract class TerrainMixin {
         HiZ.begin(matrices, pass, camera);
     }
 
-    @Inject(method = "getVisibleFaces", at = @At("HEAD"), cancellable = true)
-    private static void omnidium$cull(
-            int ox, int oy, int oz,
-            int x, int y, int z,
-            CallbackInfoReturnable<Integer> cir) {
-        if (HiZ.hidden(x, y, z)) {
-            cir.setReturnValue(0);
-        }
+    @Inject(method = "setModelMatrixUniforms", at = @At("RETURN"))
+    private static void omnidium$region(ChunkShaderInterface shader, RenderRegion region,
+                                        CameraTransform camera, CallbackInfo ci) {
+        HiZ.region(region, camera);
     }
 
     @Inject(method = "render", at = @At("RETURN"))
